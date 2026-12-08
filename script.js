@@ -83,7 +83,8 @@ function newStudent(data = {}) {
     test1: data.test1 ?? data.quiz ?? "",
     test2: data.test2 ?? "",
     test3: data.test3 ?? "",
-    note: data.note || ""
+    note: data.note || "",
+    ...Object.fromEntries(["participation60","homework60","projects60","tasks60","periodTest60","participation60_p2","homework60_p2","projects60_p2","tasks60_p2","periodTest60_p2","note_p2"].map(k=>[k,data[k]??""]))
   };
 }
 
@@ -493,7 +494,7 @@ function openReport(index) {
 
 function closeReport() {
   if (currentReportIndex !== null && students[currentReportIndex]) {
-    students[currentReportIndex].note = reportNote.value.trim();
+    students[currentReportIndex][document.querySelector('[data-period="2"][aria-pressed="true"]') ? "note_p2" : "note"] = reportNote.value.trim();
     save(false);
   }
   modal.classList.remove("open");
@@ -503,7 +504,7 @@ function closeReport() {
 
 reportNote.addEventListener("input", () => {
   if (currentReportIndex !== null && students[currentReportIndex]) {
-    students[currentReportIndex].note = reportNote.value;
+    students[currentReportIndex][document.querySelector('[data-period="2"][aria-pressed="true"]') ? "note_p2" : "note"] = reportNote.value;
     save(false);
   }
 });
