@@ -14,7 +14,7 @@
   <main class="container">
     <header class="page-header">
       <h1>📘 دفتر متابعة الطالبات</h1>
-      <p>كل شعبة لها صفحتها وبياناتها وتحليلها البياني المستقل.</p><p>نسخة الصفين لكل طالبة — الاتصال المباشر HTTPS</p>
+      <p>كل شعبة لها صفحتها وبياناتها وتحليلها البياني المستقل.</p><p>نسخة الصفين لكل طالبة — تحديث معرّف قاعدة البيانات</p>
     </header>
 
     <section id="syncPanel" class="class-manager"><h2>☁️ مزامنة الدفتر</h2><p id="syncStatus" aria-live="polite">المزامنة غير مفعلة — البيانات محلية</p><form id="syncLogin"><input id="syncEmail" type="email" placeholder="البريد الإلكتروني" required autocomplete="username"><input id="syncPassword" type="password" placeholder="كلمة المرور" required autocomplete="current-password"><button type="submit">تسجيل الدخول</button></form><button id="syncStart" type="button" hidden>ربط هذا الجهاز</button><button id="syncLogout" type="button" hidden>تسجيل الخروج</button></section><section class="class-manager" aria-label="الشعب">
@@ -942,7 +942,8 @@ render();
 import {initializeApp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 const config={apiKey:"AIzaSyDMrl3jmgJaTkgTNxZms1iyO6dEXhdpItk",authDomain:"student-grades-sync.firebaseapp.com",projectId:"student-grades-sync",storageBucket:"student-grades-sync.firebasestorage.app",messagingSenderId:"711244815035",appId:"1:711244815035:web:ab1fdd933ee280e921a79e"};
-const owner="mDBn3ONnvcap0sJvR4OoC5TH5LH2",app=initializeApp(config),auth=getAuth(app),ref="https://firestore.googleapis.com/v1/projects/"+config.projectId+"/databases/(default)/documents/teacherBooks/"+owner;
+const owner="mDBn3ONnvcap0sJvR4OoC5TH5LH2",app=initializeApp(config),auth=getAuth(app);
+let ref="https://firestore.googleapis.com/v1/projects/"+config.projectId+"/databases/(default)/documents/teacherBooks/"+owner;
 const panel=document.getElementById("syncPanel"),status=document.getElementById("syncStatus"),login=document.getElementById("syncLogin"),logout=document.getElementById("syncLogout"),start=document.getElementById("syncStart");
 let active=false,rev=0,last="",timer,unsubscribe,writing=false,again=false,session=0;
 const msg=s=>status.textContent=s;
@@ -957,7 +958,7 @@ async function request(method="GET",body=null,query=""){
  const u=auth.currentUser;if(!u||u.uid!==owner)throw Error("غير مصرح");
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
  try{const res=await fetch(ref+query,{method,cache:"no-store",signal:controller.signal,headers:{Authorization:"Bearer "+await u.getIdToken(),...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
- const payload=await res.json();if(!res.ok){if(method==="GET"&&res.status===404&&payload.error?.status==="NOT_FOUND"&&/document/i.test(payload.error?.message||"")&&!/database.*does not exist/i.test(payload.error?.message||""))return null;throw Error((payload.error?.status||res.status)+": "+(payload.error?.message||""));}return payload;
+ const payload=await res.json();if(!res.ok){if(method==="GET"&&res.status===404&&/database.*does not exist/i.test(payload.error?.message||"")&&ref.includes("/databases/(default)/")){ref=ref.replace("/databases/(default)/","/databases/default/");return await request(method,body,query);}if(method==="GET"&&res.status===404&&payload.error?.status==="NOT_FOUND"&&/document/i.test(payload.error?.message||"")&&!/database.*does not exist/i.test(payload.error?.message||""))return null;throw Error((payload.error?.status||res.status)+": "+(payload.error?.message||""));}return payload;
  }finally{clearTimeout(timeout);}
 }
 function decode(d){if(!d||!d.updateTime||typeof d.fields?.data?.stringValue!=="string")throw Error("النسخة السحابية غير صالحة");return {data:d.fields.data.stringValue,revision:Number(d.fields.revision?.integerValue||0),version:d.updateTime};}
