@@ -14,7 +14,7 @@
   <main class="container">
     <header class="page-header">
       <h1>📘 دفتر متابعة الطالبات</h1>
-      <p>كل شعبة لها صفحتها وبياناتها وتحليلها البياني المستقل.</p><p>نسخة الصفين لكل طالبة — تحديث معرّف قاعدة البيانات</p>
+      <p>كل شعبة لها صفحتها وبياناتها وتحليلها البياني المستقل.</p><p>نسخة الصفين لكل طالبة — تحسين حفظ الدرجات والمزامنة</p>
     </header>
 
     <section id="syncPanel" class="class-manager"><h2>☁️ مزامنة الدفتر</h2><p id="syncStatus" aria-live="polite">المزامنة غير مفعلة — البيانات محلية</p><form id="syncLogin"><input id="syncEmail" type="email" placeholder="البريد الإلكتروني" required autocomplete="username"><input id="syncPassword" type="password" placeholder="كلمة المرور" required autocomplete="current-password"><button type="submit">تسجيل الدخول</button></form><button id="syncStart" type="button" hidden>ربط هذا الجهاز</button><button id="syncLogout" type="button" hidden>تسجيل الخروج</button></section><section class="class-manager" aria-label="الشعب">
@@ -951,7 +951,7 @@ const snapshot=()=>JSON.stringify(appState);
 const original=save;
 function localBackup(){localStorage.setItem(STORAGE_KEY+"_before_cloud",snapshot());}
 function apply(data){const parsed=normalizeState(JSON.parse(data));if(!parsed)throw Error("invalid");localBackup();appState=parsed;document.getElementById("school").value=parsed.school;document.getElementById("teacher").value=parsed.teacher;document.getElementById("week").value=parsed.week;syncStudentsReference();render();original(false);last=snapshot();}
-save=function(show=true){original(show);if(active){clearTimeout(timer);timer=setTimeout(push,700);msg("توجد تعديلات محلية بانتظار المزامنة");}};
+save=function(show=true){original(show);if(active){clearTimeout(timer);remember();timer=setTimeout(push,1500);msg("تم الحفظ محليًا — جارٍ المزامنة");}};
 
 let version="",polling=false;
 async function request(method="GET",body=null,query=""){
@@ -963,11 +963,41 @@ async function request(method="GET",body=null,query=""){
 }
 function decode(d){if(!d||!d.updateTime||typeof d.fields?.data?.stringValue!=="string")throw Error("النسخة السحابية غير صالحة");return {data:d.fields.data.stringValue,revision:Number(d.fields.revision?.integerValue||0),version:d.updateTime};}
 async function write(data,revision,expected){const query=expected?"?currentDocument.updateTime="+encodeURIComponent(expected):"?currentDocument.exists=false";return decode(await request("PATCH",{fields:{data:{stringValue:data},revision:{integerValue:String(revision)}}},query));}
-async function push(){if(!active)return;if(writing){again=true;return;}const data=snapshot();if(data===last)return;const token=session;writing=true;try{const v=await write(data,rev+1,version);if(token!==session)return;rev=v.revision;version=v.version;last=data;msg("تمت المزامنة ✓");}catch(e){if(token!==session)return;active=false;localBackup();start.hidden=false;msg("توقفت المزامنة حفاظًا على البيانات: "+e.message);}finally{writing=false;if(again){again=false;if(active)push();}}}
-function watch(){if(unsubscribe)unsubscribe();const timerId=setInterval(async()=>{if(!active||writing||polling)return;polling=true;const token=session;try{const d=await request();if(!active||token!==session||writing)return;if(!d)throw Error("النسخة السحابية غير موجودة");const v=decode(d);if(v.version===version)return;if(snapshot()!==last){active=false;localBackup();start.hidden=false;msg("تعديل من جهاز آخر؛ صدّري نسخة احتياطية قبل إعادة الربط.");return;}if(currentReportIndex!==null||document.activeElement?.matches("input,textarea"))return;apply(v.data);rev=v.revision;version=v.version;msg("تم استقبال تحديث الجهاز الآخر ✓");}catch(e){if(token===session)msg("تعذر تحديث السحابة: "+e.message+" — البيانات محلية");}finally{polling=false;}},15000);unsubscribe=()=>clearInterval(timerId);}
+
+let failures=0;
+const pendingKey=STORAGE_KEY+"_sync_pending";
+function remember(){localStorage.setItem(pendingKey,JSON.stringify({base:last,version,rev}));}
+function clearPending(){localStorage.removeItem(pendingKey);}
+function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+function merge(base,local,remote){
+ if(same(local,base))return remote;
+ if(same(remote,base)||same(local,remote))return local;
+ if(base&&local&&remote&&typeof base==="object"&&typeof local==="object"&&typeof remote==="object"&&!Array.isArray(base)&&!Array.isArray(local)&&!Array.isArray(remote)){
+ const out={};for(const k of new Set([...Object.keys(base),...Object.keys(local),...Object.keys(remote)])){const v=merge(base[k],local[k],remote[k]);if(v!==undefined)out[k]=v;}return out;}
+ if(Array.isArray(base)&&Array.isArray(local)&&Array.isArray(remote)&&base.length===local.length&&base.length===remote.length&&base.every((v,i)=>v&&local[i]&&remote[i]&&(v.id? v.id===local[i].id&&v.id===remote[i].id : v.name===local[i].name&&v.name===remote[i].name)))return base.map((v,i)=>merge(v,local[i],remote[i]));
+ throw Error("SYNC_CONFLICT");
+}
+function mergedData(base,local,remote){const b=JSON.parse(base),l=JSON.parse(local),r=JSON.parse(remote);b.activeClassId=l.activeClassId=r.activeClassId=l.activeClassId;return JSON.stringify(merge(b,l,r));}
+async function push(){
+ if(!active)return;if(writing||polling){again=true;clearTimeout(timer);timer=setTimeout(push,1200);return;}
+ const data=snapshot();if(data===last){clearPending();return;}const token=session;writing=true;remember();
+ try{
+ let d=await request();if(token!==session||!active)return;if(!d)throw Error("النسخة السحابية غير موجودة");
+ let v=decode(d),out=data;
+ if(v.version!==version){out=mergedData(last,data,v.data);}
+ if(out!==v.data)v=await write(out,v.revision+1,v.version);
+ if(token!==session||!active)return;
+ const current=snapshot();const finalData=mergedData(data,current,v.data);
+ if(finalData!==current){if(document.activeElement?.matches("input,textarea")||currentReportIndex!==null){throw Error("SYNC_CONFLICT");}apply(finalData);}
+ last=v.data;rev=v.revision;version=v.version;failures=0;
+ if(snapshot()===last){clearPending();msg("تمت المزامنة ✓");}else{remember();again=true;msg("تم الحفظ — جارٍ إرسال التعديلات التالية");}
+ }catch(e){if(token!==session)return;remember();if(e.message==="SYNC_CONFLICT"){active=false;localBackup();start.hidden=false;msg("تعارض في التعديلات؛ درجاتك محفوظة محليًا. صدّري نسخة احتياطية قبل إعادة الربط.");}else{failures++;msg("الدرجات محفوظة محليًا — إعادة محاولة المزامنة تلقائيًا: "+e.message);clearTimeout(timer);timer=setTimeout(push,Math.min(30000,2000*failures));}}
+ finally{writing=false;if(again){again=false;if(active){clearTimeout(timer);timer=setTimeout(push,1200);}}}
+}
+function watch(){if(unsubscribe)unsubscribe();const timerId=setInterval(async()=>{if(!active||writing||polling)return;if(snapshot()!==last){push();return;}polling=true;const token=session;try{const d=await request();if(!active||token!==session||writing)return;if(!d)throw Error("النسخة السحابية غير موجودة");const v=decode(d);if(v.version===version)return;if(snapshot()!==last){again=true;return;}if(currentReportIndex!==null||document.activeElement?.matches("input,textarea"))return;apply(v.data);last=v.data;rev=v.revision;version=v.version;clearPending();msg("تم استقبال تحديث الجهاز الآخر ✓");}catch(e){if(token===session)msg("تعذر تحديث السحابة مؤقتًا؛ البيانات محفوظة محليًا");}finally{polling=false;if(again&&active){again=false;push();}}},15000);unsubscribe=()=>clearInterval(timerId);}
 login.addEventListener("submit",async e=>{e.preventDefault();msg("جارٍ تسجيل الدخول");try{await signInWithEmailAndPassword(auth,document.getElementById("syncEmail").value.trim(),document.getElementById("syncPassword").value);document.getElementById("syncPassword").value="";}catch(e){msg("تعذر تسجيل الدخول: "+(e.code||e.message||"خطأ غير معروف"));}});
 logout.onclick=async()=>{clearTimeout(timer);if(active)await push();active=false;session++;if(unsubscribe)unsubscribe();await signOut(auth);};
 onAuthStateChanged(auth,async u=>{active=false;session++;if(unsubscribe)unsubscribe();login.hidden=!!u;logout.hidden=!u;start.hidden=true;if(!u){msg("المزامنة غير مفعلة — البيانات محلية");return;}if(u.uid!==owner){msg("هذا الحساب غير مصرح له");await signOut(auth);return;}start.hidden=false;msg("تم تسجيل الدخول — اضغطي ربط هذا الجهاز");});
-start.onclick=async()=>{if(auth.currentUser?.uid!==owner)return;start.disabled=true;msg("جارٍ الاتصال المباشر بالسحابة…");try{const d=await request();if(d){const v=decode(d);if(!confirm("تحميل النسخة السحابية على هذا الجهاز؟ سيتم حفظ نسخة محلية قبل الاستبدال.")){msg("تم إلغاء الربط");return;}apply(v.data);rev=v.revision;version=v.version;}else{const count=appState.classes.reduce((a,c)=>a+c.students.filter(s=>s.name.trim()).length,0);if(!count){msg("ابدئي الربط من اللابتوب الذي يحتوي على الأسماء.");return;}if(!confirm("رفع بيانات هذا الدفتر إلى السحابة؟ تأكدي من موافقة المدرسة.")){msg("تم إلغاء الربط");return;}localBackup();const data=snapshot();const v=await write(data,1,"");rev=v.revision;version=v.version;last=data;}active=true;start.hidden=true;msg("المزامنة مفعلة ✓");watch();}catch(e){msg("تعذر الربط المباشر: "+e.message);console.error("Firestore HTTPS",e);}finally{start.disabled=false;}};
+start.onclick=async()=>{if(auth.currentUser?.uid!==owner)return;start.disabled=true;msg("جارٍ الاتصال المباشر بالسحابة…");try{const d=await request();if(d){const v=decode(d);const pending=localStorage.getItem(pendingKey);if(pending){const p=JSON.parse(pending);last=p.base;version=p.version;rev=p.rev;active=true;start.hidden=true;watch();await push();return;}if(!confirm("تحميل النسخة السحابية على هذا الجهاز؟ سيتم حفظ نسخة محلية قبل الاستبدال.")){msg("تم إلغاء الربط");return;}apply(v.data);last=v.data;rev=v.revision;version=v.version;}else{const count=appState.classes.reduce((a,c)=>a+c.students.filter(s=>s.name.trim()).length,0);if(!count){msg("ابدئي الربط من اللابتوب الذي يحتوي على الأسماء.");return;}if(!confirm("رفع بيانات هذا الدفتر إلى السحابة؟ تأكدي من موافقة المدرسة.")){msg("تم إلغاء الربط");return;}localBackup();const data=snapshot();const v=await write(data,1,"");rev=v.revision;version=v.version;last=data;}active=true;start.hidden=true;msg("المزامنة مفعلة ✓");watch();}catch(e){msg("تعذر الربط المباشر: "+e.message);console.error("Firestore HTTPS",e);}finally{start.disabled=false;}};
 </script>
 </body></html>
