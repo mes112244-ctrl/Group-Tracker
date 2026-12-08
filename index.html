@@ -9,12 +9,12 @@
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="دفتر المتابعة">
-</head>
+<style>.table-wrapper table{min-width:1200px;border-collapse:collapse}.table-wrapper th{background:#edf1e8!important;color:#244b3b!important;border:1px solid #d5d8cc!important}.table-wrapper td{border:1px solid #d5d8cc!important;padding:7px!important}.period-first td{border-top:2px solid #aeb9a9!important}.period-second{background:#f4f7f2}.period-label{white-space:nowrap;font-weight:bold}.table-wrapper .grade-input{width:66px;min-width:0;text-align:center}.table-wrapper .name-input{min-width:180px}.table-wrapper [data-result]{font-weight:bold;color:#16543d}</style></head>
 <body>
   <main class="container">
     <header class="page-header">
       <h1>📘 دفتر متابعة الطالبات</h1>
-      <p>كل شعبة لها صفحتها وبياناتها وتحليلها البياني المستقل.</p><p>نسخة الفترتين — 8 ديسمبر 2026</p>
+      <p>كل شعبة لها صفحتها وبياناتها وتحليلها البياني المستقل.</p><p>نسخة الصفين لكل طالبة — 8 ديسمبر 2026</p>
     </header>
 
     <section class="class-manager" aria-label="الشعب">
@@ -143,7 +143,7 @@
     </section>
   </div>
 
-  <script>
+<script>
 const table = document.getElementById("studentTable");
 const addButton = document.getElementById("addStudent");
 const saveButton = document.getElementById("saveData");
@@ -229,6 +229,7 @@ function newStudent(data = {}) {
     test1: data.test1 ?? data.quiz ?? "",
     test2: data.test2 ?? "",
     test3: data.test3 ?? "",
+    ...data,
     note: data.note || "",
     ...Object.fromEntries(["participation60","homework60","projects60","tasks60","periodTest60","participation60_p2","homework60_p2","projects60_p2","tasks60_p2","periodTest60_p2","note_p2"].map(k=>[k,data[k]??""]))
   };
@@ -913,35 +914,27 @@ load();
 
 </script>
 <script>
-// نظام تقييم واحد من 60 درجة مع الاحتفاظ بالبيانات القديمة دون حذف.
+
 (() => {
- const baseNew = newStudent, baseRender = render;
- let period=1;
- const periodName=()=>period===1?'الفترة الأولى':'الفترة الثانية';
- const key=k=>period===1?k:k+'_p2';
- const fields=[['participation60','المشاركة',10],['homework60','الواجبات',10],['projects60','المشاريع',10],['tasks60','المهام الأدائية',10],['periodTest60','اختبار الفترة',20]];
- const val=(s,k,m)=>Math.min(m,Math.max(0,Number(s[key(k)])||0));
- newStudent=function(data={}) {const s=baseNew(data);for(const [k] of fields){s[k]=data[k]??'';s[k+'_p2']=data[k+'_p2']??'';}s.note_p2=data.note_p2??'';return s;};
- studentResult=function(s){const total=fields.reduce((a,[k,,m])=>a+val(s,k,m),0);const percentage=Math.round(total/60*100);let level='تحتاج متابعة',levelClass='level-follow',icon='🔴';if(percentage>=90){level='ممتاز';levelClass='level-excellent';icon='🌟';}else if(percentage>=80){level='جيد جدًا';levelClass='level-verygood';icon='🟢';}else if(percentage>=70){level='جيد';levelClass='level-good';icon='🔵';}else if(percentage>=60){level='مقبول';levelClass='level-acceptable';icon='🟠';}return {total,percentage,level,levelClass,icon,defaultNote:'',practical:0,homework:val(s,'homework60',10),participation:val(s,'participation60',10),activity:val(s,'tasks60',10),test1:val(s,'periodTest60',20),test2:0,test3:0,testAverage:val(s,'periodTest60',20)};};
- const detail=s=>fields.map(([k,label,m])=>`${label}: ${val(s,k,m)} / ${m}`).join('\n');
- const summary=s=>{const r=studentResult(s);return `${detail(s)}\nالمجموع: ${r.total} / 60\nالنسبة: ${r.percentage}%\nالمستوى: ${r.level}`;};
- render=function(){baseRender();activeClassTitle.textContent=(activeClass()?.name||'الشعبة')+' — '+periodName();table.innerHTML='';students.forEach((s,i)=>{const r=studentResult(s),row=document.createElement('tr');row.dataset.rowIndex=i;row.innerHTML=`<td>${i+1}</td><td><input class="name-input" type="text" value="${escapeHtml(s.name)}" data-index="${i}" data-field="name" placeholder="اسم الطالبة"></td>${fields.map(([k,label,m])=>`<td><label class="score-field"><span>${label} / ${m}</span><input class="grade-input" type="number" min="0" max="${m}" step="0.5" inputmode="decimal" value="${escapeHtml(s[key(k)]??'')}" data-index="${i}" data-field="${key(k)}" aria-label="${label}"></label></td>`).join('')}<td data-result="total">${r.total} / 60</td><td data-result="percentage">${r.percentage}%</td><td data-result="level"><span class="level-badge ${r.levelClass}">${r.icon} ${r.level}</span></td><td><button class="report-button" type="button" data-report="${i}">📄 تقرير</button></td><td><button class="delete-button" type="button" data-delete="${i}">حذف</button></td>`;table.appendChild(row);});updateAnalysis();};
- updateRow=function(i){const row=table.querySelector(`tr[data-row-index="${i}"]`);if(!row||!students[i])return;const r=studentResult(students[i]);row.querySelector('[data-result="total"]').textContent=`${r.total} / 60`;row.querySelector('[data-result="percentage"]').textContent=`${r.percentage}%`;row.querySelector('[data-result="level"]').innerHTML=`<span class="level-badge ${r.levelClass}">${r.icon} ${r.level}</span>`;};
- openReport=function(i){currentReportIndex=i;const s=students[i],r=studentResult(s);document.getElementById('reportMeta').textContent=[document.getElementById('school').value,document.getElementById('teacher').value,activeClass()?.name||'',periodName(),document.getElementById('week').value].filter(Boolean).join(' • ');document.getElementById('reportName').textContent=s.name||'غير مسجل';document.getElementById('reportPercentage').textContent=r.percentage+'%';document.getElementById('reportLevel').textContent=r.icon+' '+r.level;reportNote.value=s[key('note')]||'';document.querySelector('#reportContent .report-grid').innerHTML=fields.map(([k,label,m])=>`<div><span>${label}</span><strong>${val(s,k,m)} / ${m}</strong></div>`).join('')+`<div><span>المجموع</span><strong>${r.total} / 60</strong></div>`;modal.classList.add('open');modal.setAttribute('aria-hidden','false');};
- reportText=function(){if(currentReportIndex===null)return '';const s=students[currentReportIndex];return `تقرير متابعة الطالبة — ${periodName()}\nاسم الطالبة: ${s.name||'غير مسجل'}\nالشعبة: ${activeClass()?.name||''}\n${summary(s)}\nملاحظة المعلمة: ${reportNote.value.trim()}`;};
- printCurrentReport=function(){if(currentReportIndex===null)return;const s=students[currentReportIndex];s[key('note')]=reportNote.value.trim();save(false);const w=window.open('','_blank');if(!w){alert('اسمحي بالنوافذ المنبثقة للطباعة');return;}w.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>تقرير متابعة</title><style>body{font:16px Tahoma,Arial;padding:30px;line-height:2}pre{font:inherit;white-space:pre-wrap}</style><h2>تقرير متابعة الطالبة</h2><pre>${escapeHtml(reportText())}</pre><script>onload=()=>print()<\/script></html>`);w.document.close();};
- for(const id of ['printReport','printBlankRoster']){const old=document.getElementById(id),replacement=old.cloneNode(true);old.replaceWith(replacement);replacement.addEventListener('click',()=>{if(id==='printReport')return printCurrentReport();const list=students.filter(s=>s.name.trim());if(!list.length)return alert('أضيفي أسماء الطالبات أولًا');const w=window.open('','_blank');if(!w)return alert('اسمحي بالنوافذ المنبثقة');const cols=['م','اسم الطالبة',...fields.map(f=>`${f[1]} / ${f[2]}`),'المجموع / 60'];w.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><style>@page{size:A4 landscape}body{font:12px Tahoma,Arial}table{border-collapse:collapse;width:100%}th,td{border:1px solid #555;padding:9px}th{background:#eee}</style><h2>كشف متابعة — ${periodName()} — ${escapeHtml(activeClass()?.name||'')}</h2><table><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr>${list.map((s,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(s.name)}</td>${fields.map(()=>'<td></td>').join('')}<td></td></tr>`).join('')}</table><script>onload=()=>print()<\/script>`);w.document.close();});}
- const style=document.createElement('style');style.textContent='.score-field{display:flex;flex-direction:column;gap:5px;min-width:95px;font-size:12px}.score-field input{width:85px;box-sizing:border-box}';document.head.appendChild(style);
- const bar=document.createElement('section');
- bar.className='class-manager';bar.setAttribute('aria-label','الفترات');
- bar.innerHTML='<h2>فترة رصد الدرجات</h2><div class="class-tabs"><button type="button" class="class-tab active" data-period="1" aria-pressed="true">الفترة الأولى</button><button type="button" class="class-tab" data-period="2" aria-pressed="false">الفترة الثانية</button></div>';
- document.querySelector('.school-info').before(bar);
- bar.addEventListener('click',e=>{const btn=e.target.closest('[data-period]');if(!btn)return;if(currentReportIndex!==null)closeReport();save(false);period=Number(btn.dataset.period);bar.querySelectorAll('[data-period]').forEach(x=>{x.classList.toggle('active',Number(x.dataset.period)===period);x.setAttribute('aria-pressed',String(Number(x.dataset.period)===period));});render();});
- reportNote.addEventListener('input',e=>{if(period===2&&currentReportIndex!==null&&students[currentReportIndex]){students[currentReportIndex].note_p2=e.target.value;save(false);}},true);
- render();
+const fields=[['participation60','المشاركة'],['tasks60','تطبيقات صفية'],['homework60','الواجبات'],['projects60','المشروع'],['periodTest60','الاختبار الأول'],['short2','الاختبار الثاني'],['short3','الاختبار الثالث'],['short4','الاختبار 4'],['practicalExtra','العملي']];
+const key=(k,p)=>k+(p===2?'_p2':'');
+const val=(s,k,p)=>s[key(k,p)]??'';
+const num=(v)=>Number(v)||0;
+const round=n=>Math.round(n*100)/100;
+function result(s,p){const tests=fields.slice(4,8).map(([k])=>val(s,k,p)).filter(v=>v!==''&&v!=null);const mean=tests.length?round(tests.reduce((a,b)=>a+num(b),0)/tests.length):null;const entered=fields.some(([k])=>val(s,k,p)!=='');const total=round(fields.slice(0,4).reduce((a,[k])=>a+num(val(s,k,p)),0)+(mean??0));return {mean,total,entered};}
+let analysisPeriod=1;
+studentResult=function(s){const r=result(s,analysisPeriod),percentage=Math.round(r.total/60*100);return {total:r.total,percentage,level:percentage>=90?'ممتاز':percentage>=80?'جيد جدًا':percentage>=70?'جيد':percentage>=60?'مقبول':'تحتاج متابعة',levelClass:'',icon:'',defaultNote:''};};
+const head=document.querySelector('.table-wrapper thead');
+head.innerHTML='<tr><th rowspan="2">م</th><th rowspan="2">اسم الطالبة</th><th rowspan="2">الفترة</th><th colspan="2">المشاركة والتفاعل – 20</th><th colspan="2">المهام الأدائية – 20</th><th colspan="5">الاختبارات القصيرة – 20</th><th rowspan="2">العملي</th><th rowspan="2">مجموع الفترة / 60</th><th rowspan="2">إجراءات</th></tr><tr>'+fields.slice(0,8).map(([k,l])=>'<th>'+l+'</th>').join('')+'<th>المعدل</th></tr>';
+render=function(){syncStudentsReference();classNameInput.value=activeClass()?.name||'';activeClassTitle.textContent=classNameInput.value;renderClassTabs();table.innerHTML='';students.forEach((s,i)=>{for(const p of [1,2]){const r=result(s,p),row=document.createElement('tr');row.dataset.rowIndex=i;row.dataset.period=p;row.className=p===1?'period-first':'period-second';const cell=(f,j)=>'<td><input class="grade-input" type="number" min="0" max="'+(j<4?10:20)+'" step="0.5" inputmode="decimal" data-index="'+i+'" data-field="'+key(f[0],p)+'" aria-label="'+f[1]+'" value="'+escapeHtml(val(s,f[0],p))+'" placeholder="–"></td>';row.innerHTML=(p===1?'<td rowspan="2">'+(i+1)+'</td><td rowspan="2"><input class="name-input" data-index="'+i+'" data-field="name" value="'+escapeHtml(s.name)+'" placeholder="اسم الطالبة"></td>':'')+'<td class="period-label">'+(p===1?'الفترة الأولى':'الفترة الثانية')+'</td>'+fields.slice(0,8).map(cell).join('')+'<td data-result="mean">'+(r.mean??'–')+'</td>'+cell(fields[8],8)+'<td data-result="total">'+(r.entered?r.total:'–')+'</td>'+(p===1?'<td rowspan="2"><button type="button" data-report="'+i+'">تقرير</button><button type="button" data-delete="'+i+'">حذف</button></td>':'');table.appendChild(row);}});updateAnalysis();};
+updateRow=function(i){for(const p of [1,2]){const row=table.querySelector('tr[data-row-index="'+i+'"][data-period="'+p+'"]');if(!row)return;const r=result(students[i],p);row.querySelector('[data-result="mean"]').textContent=r.mean??'–';row.querySelector('[data-result="total"]').textContent=r.entered?r.total:'–';}};
+openReport=function(i){currentReportIndex=i;const s=students[i];document.getElementById('reportName').textContent=s.name;document.getElementById('reportMeta').textContent=activeClass()?.name||'';document.querySelector('.report-grid').innerHTML=[1,2].map(p=>'<div><strong>الفترة '+(p===1?'الأولى':'الثانية')+'</strong>'+fields.map(([k,l])=>'<p>'+l+': '+escapeHtml(val(s,k,p)||'–')+'</p>').join('')+'<p>المعدل: '+(result(s,p).mean??'–')+'</p><strong>المجموع: '+(result(s,p).entered?result(s,p).total:'–')+' / 60</strong></div>').join('');document.getElementById('reportPercentage').textContent='—';document.getElementById('reportLevel').textContent='—';reportNote.value=s.note||'';modal.classList.add('open');modal.setAttribute('aria-hidden','false');};
+reportText=function(){if(currentReportIndex===null)return '';const s=students[currentReportIndex];return [s.name,...[1,2].map(p=>['الفترة '+(p===1?'الأولى':'الثانية'),...fields.map(([k,l])=>l+': '+(val(s,k,p)||'–')),'المجموع: '+result(s,p).total+' / 60'].join('\n')),reportNote.value].join('\n');};
+const oldPrint=document.getElementById('printReport'),newPrint=oldPrint.cloneNode(true);oldPrint.replaceWith(newPrint);newPrint.onclick=()=>{const w=window.open('','_blank');if(!w)return;w.document.write('<html dir="rtl"><meta charset="utf-8"><pre style="font:16px Arial;white-space:pre-wrap">'+escapeHtml(reportText())+'</pre></html>');w.document.close();w.print();};
+const sel=document.createElement('select');sel.innerHTML='<option value="1">تحليل الفترة الأولى</option><option value="2">تحليل الفترة الثانية</option>';sel.onchange=()=>{analysisPeriod=Number(sel.value);updateAnalysis();};document.querySelector('.analysis-heading').appendChild(sel);
+const blank=document.getElementById('printBlankRoster'),blankNew=blank.cloneNode(true);blank.replaceWith(blankNew);blankNew.onclick=()=>{const w=window.open('','_blank');if(!w)return;w.document.write('<html dir="rtl"><meta charset="utf-8"><style>@page{size:A4 landscape}table{border-collapse:collapse;width:100%;font:11px Arial}td,th{border:1px solid #777;padding:6px}</style><h2>كشف فارغ — '+escapeHtml(activeClass()?.name||'')+'</h2><table>'+head.outerHTML+students.filter(s=>s.name.trim()).map((s,i)=>[1,2].map(p=>'<tr>'+(p===1?'<td rowspan="2">'+(i+1)+'</td><td rowspan="2">'+escapeHtml(s.name)+'</td>':'')+'<td>الفترة '+(p===1?'الأولى':'الثانية')+'</td>'+ '<td></td>'.repeat(11)+(p===1?'<td rowspan="2"></td>':'')+'</tr>').join('')).join('')+'</table></html>');w.document.close();w.print();};
+render();
 })();
 
 </script>
-  <script>if ("serviceWorker" in navigator) navigator.serviceWorker.getRegistrations().then(rs=>rs.filter(r=>r.scope.includes("/Group-Tracker/")).forEach(r=>r.unregister()));</script>
-</body>
-</html>
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.getRegistrations().then(rs=>rs.filter(r=>r.scope.includes("/Group-Tracker/")).forEach(r=>r.unregister()));</script></body></html>
