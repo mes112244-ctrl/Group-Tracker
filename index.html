@@ -45,6 +45,7 @@
       <button id="saveData" class="success" type="button">💾 حفظ البيانات</button>
       <button id="toggleAnalysis" class="analysis-button" type="button">📊 التحليل البياني</button>
       <button id="printPage" type="button">🖨️ طباعة</button>
+      <button id="printFullBook" class="success" type="button">📑 طباعة جميع الشعب / PDF</button>
       <button id="printBlankRoster" class="secondary" type="button">📄 طباعة كشف فارغ بالأسماء</button>
       <button id="backupData" class="backup" type="button">📥 نسخة احتياطية</button>
       <button id="restoreData" class="restore" type="button">📤 استعادة البيانات</button>
@@ -934,6 +935,48 @@ reportText=function(){if(currentReportIndex===null)return '';const s=students[cu
 const oldPrint=document.getElementById('printReport'),newPrint=oldPrint.cloneNode(true);oldPrint.replaceWith(newPrint);newPrint.onclick=()=>{const w=window.open('','_blank');if(!w)return;w.document.write('<html dir="rtl"><meta charset="utf-8"><pre style="font:16px Arial;white-space:pre-wrap">'+escapeHtml(reportText())+'</pre></html>');w.document.close();w.print();};
 const sel=document.createElement('select');sel.innerHTML='<option value="1">تحليل الفترة الأولى</option><option value="2">تحليل الفترة الثانية</option>';sel.onchange=()=>{analysisPeriod=Number(sel.value);updateAnalysis();};document.querySelector('.analysis-heading').appendChild(sel);
 const blank=document.getElementById('printBlankRoster'),blankNew=blank.cloneNode(true);blank.replaceWith(blankNew);blankNew.onclick=()=>{const w=window.open('','_blank');if(!w)return;w.document.write('<html dir="rtl"><meta charset="utf-8"><style>@page{size:A4 landscape}table{border-collapse:collapse;width:100%;font:11px Arial}td,th{border:1px solid #777;padding:6px}</style><h2>كشف فارغ — '+escapeHtml(activeClass()?.name||'')+'</h2><table>'+head.outerHTML+students.filter(s=>s.name.trim()).map((s,i)=>[1,2].map(p=>'<tr>'+(p===1?'<td rowspan="2">'+(i+1)+'</td><td rowspan="2">'+escapeHtml(s.name)+'</td>':'')+'<td>الفترة '+(p===1?'الأولى':'الثانية')+'</td>'+ '<td></td>'.repeat(11)+(p===1?'<td rowspan="2"></td>':'')+'</tr>').join('')).join('')+'</table></html>');w.document.close();w.print();};
+
+function fullBookPrintHtml(state){
+  const pages=[];
+  const perPage=8;
+  for(const item of state.classes){
+    const list=Array.isArray(item.students)?item.students:[];
+    for(let i=0;i<Math.max(1,list.length);i+=perPage){
+      pages.push({name:item.name,offset:i,rows:list.slice(i,i+perPage),count:list.length});
+    }
+  }
+  if(!pages.length)return '';
+  const esc=escapeHtml;
+  const display=v=>v===''||v==null?'—':esc(v);
+  const header='<thead><tr><th rowspan="2">م</th><th rowspan="2">اسم الطالبة</th><th rowspan="2">الفترة</th><th colspan="2">المشاركة والتفاعل / 20</th><th colspan="2">المهام الأدائية / 20</th><th colspan="5">الاختبارات القصيرة / 20</th><th rowspan="2">العملي</th><th rowspan="2">مجموع الفترة / 60</th></tr><tr>'+fields.slice(0,8).map(([,label])=>'<th>'+esc(label)+'</th>').join('')+'<th>المعدل</th></tr></thead>';
+  const cols='<colgroup><col style="width:3%"><col style="width:22%"><col style="width:8%">'+('<col style="width:6%">'.repeat(9))+'<col style="width:5%"><col style="width:8%"></colgroup>';
+  const sheet=pages.map((page,pn)=>{
+    const rows=page.rows.map((student,index)=>[1,2].map(p=>{
+      const r=result(student,p);
+      const identity=p===1?'<td rowspan="2">'+(page.offset+index+1)+'</td><td rowspan="2" class="student-name">'+display(student.name)+'</td>':'';
+      return '<tr class="'+(p===1?'first-period':'second-period')+'">'+identity+'<td>'+ (p===1?'الأولى':'الثانية') +'</td>'+fields.slice(0,8).map(([k])=>'<td>'+display(val(student,k,p))+'</td>').join('')+'<td>'+display(r.mean)+'</td><td>'+display(val(student,fields[8][0],p))+'</td><td class="total">'+display(r.entered?r.total:null)+'</td></tr>';
+    }).join('')).join('')||'<tr><td colspan="14">لا توجد طالبات في هذه الشعبة</td></tr>';
+    return '<section class="book-sheet"><header><h1>دفتر متابعة الطالبات اليومي</h1><div class="meta"><span>المدرسة: '+display(state.school)+'</span><span>المعلمة: '+display(state.teacher)+'</span><span>الأسبوع: '+display(state.week)+'</span></div><h2>'+esc(page.name||'شعبة')+' — '+(page.rows.length?'الطالبات '+(page.offset+1)+'–'+(page.offset+page.rows.length)+' من '+page.count:'كشف فارغ')+'</h2></header><table>'+cols+header+'<tbody>'+rows+'</tbody></table><footer><span>الشعبة: '+esc(page.name)+'</span><span>صفحة '+(pn+1)+' من '+pages.length+'</span></footer></section>';
+  }).join('');
+  return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دفتر متابعة الطالبات — جميع الشعب</title><style>'+
+  '@page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}html,body{margin:0;color:#111;font-family:Arial,Tahoma,sans-serif}body{background:#e8eaeb}'+
+  '.book-tools{position:sticky;top:0;background:white;padding:12px;text-align:center;z-index:2;border-bottom:1px solid #bbb}.book-tools button{font: bold 16px Arial;color:white;background:#18534a;border:0;border-radius:8px;padding:12px 20px;margin:4px;cursor:pointer}.book-tools p{font-size:13px;margin:6px 0}'+
+  '.book-sheet{background:white;width:277mm;max-width:none;margin:12px auto;padding:8mm;min-height:190mm;box-shadow:0 1px 8px #bbb}h1{font-size:19px;margin:0 0 5px;text-align:center}h2{font-size:14px;margin:8px 0 6px}.meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 15px;font-size:13px}.meta span{overflow-wrap:anywhere}'+
+  'table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;direction:rtl}th,td{border:1px solid #555;text-align:center;vertical-align:middle;padding:3px 2px;overflow-wrap:anywhere}th{font-size:11px;font-weight:bold;background:#f0f0f0;line-height:1.25}td{height:24px;line-height:1.2}td.student-name{text-align:right;font-weight:600;padding-inline:5px}.first-period td{border-top:1.5px solid #555}.total{font-weight:bold}footer{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:11px}'+
+  '@media print{html,body{background:white!important;margin:0!important;padding:0!important}.book-tools{display:none!important}.book-sheet{width:100%;margin:0;padding:0;min-height:0;box-shadow:none;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}.book-sheet:last-child{break-after:auto;page-break-after:auto}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}th{background:white}}'+
+  '</style></head><body><div class="book-tools"><button type="button" id="printBookNow">طباعة / حفظ PDF</button><p>اختاري A4 والاتجاه الأفقي وجميع الصفحات، ثم المشاركة وحفظ في الملفات.</p></div>'+sheet+'</body></html>';
+}
+document.getElementById('printFullBook').addEventListener('click',()=>{
+  const html=fullBookPrintHtml(appState);
+  if(!html){alert('لا توجد شعب للطباعة.');return;}
+  const w=window.open('','_blank');
+  if(!w){alert('يرجى السماح بفتح نافذة الطباعة ثم المحاولة مجددًا.');return;}
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  w.document.getElementById('printBookNow').addEventListener('click',()=>w.print());
+});
+
 render();
 })();
 
