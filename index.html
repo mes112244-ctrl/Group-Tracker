@@ -17,7 +17,7 @@
       <p>كل شعبة لها صفحتها وبياناتها وتحليلها البياني المستقل.</p><p>نسخة الصفين لكل طالبة — تحسين حفظ الدرجات والمزامنة</p>
     </header>
 
-    <section id="syncPanel" class="class-manager"><h2>☁️ مزامنة الدفتر</h2><p id="syncStatus" aria-live="polite">المزامنة غير مفعلة — البيانات محلية</p><form id="syncLogin"><input id="syncEmail" type="email" placeholder="البريد الإلكتروني" required autocomplete="username"><input id="syncPassword" type="password" placeholder="كلمة المرور" required autocomplete="current-password"><button type="submit">تسجيل الدخول</button><button id="syncResetPassword" type="button" class="secondary">نسيت كلمة المرور؟</button></form><button id="syncStart" type="button" hidden>ربط هذا الجهاز</button><button id="syncLogout" type="button" hidden>تسجيل الخروج</button></section><section class="class-manager" aria-label="الشعب">
+    <section id="syncPanel" class="class-manager"><h2>☁️ مزامنة الدفتر</h2><p id="syncStatus" aria-live="polite">المزامنة غير مفعلة — البيانات محلية</p><form id="syncLogin"><input id="syncEmail" type="email" placeholder="البريد الإلكتروني" required autocomplete="username"><input id="syncPassword" type="password" placeholder="كلمة المرور" required autocomplete="current-password"><button type="submit">تسجيل الدخول</button><button id="syncResetPassword" type="button" class="secondary">نسيت كلمة المرور؟</button></form><button id="syncStart" type="button" hidden>ربط هذا الجهاز</button><button id="syncNow" type="button" class="success" hidden>🔄 مزامنة الآن</button><button id="syncLogout" type="button" hidden>تسجيل الخروج</button></section><section class="class-manager" aria-label="الشعب">
       <div class="class-manager-heading">
         <div>
           <h2>الشعب</h2>
@@ -987,16 +987,57 @@ import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut,sendPasswo
 const config={apiKey:"AIzaSyDMrl3jmgJaTkgTNxZms1iyO6dEXhdpItk",authDomain:"student-grades-sync.firebaseapp.com",projectId:"student-grades-sync",storageBucket:"student-grades-sync.firebasestorage.app",messagingSenderId:"711244815035",appId:"1:711244815035:web:ab1fdd933ee280e921a79e"};
 const owner="mDBn3ONnvcap0sJvR4OoC5TH5LH2",app=initializeApp(config),auth=getAuth(app);
 let ref="https://firestore.googleapis.com/v1/projects/"+config.projectId+"/databases/(default)/documents/teacherBooks/"+owner;
-const panel=document.getElementById("syncPanel"),status=document.getElementById("syncStatus"),login=document.getElementById("syncLogin"),logout=document.getElementById("syncLogout"),start=document.getElementById("syncStart");
-let active=false,rev=0,last="",timer,unsubscribe,writing=false,again=false,session=0;
+const panel=document.getElementById("syncPanel"),status=document.getElementById("syncStatus"),login=document.getElementById("syncLogin"),logout=document.getElementById("syncLogout"),start=document.getElementById("syncStart"),manual=document.getElementById("syncNow");
+let active=false,rev=0,last="",version="",timer=null,unsubscribe,writing=false,session=0,failures=0,dirtySince=0,retryAt=0;
+const BATCH=60000,MAX_BATCH=300000,POLL=120000;
+const pendingKey=STORAGE_KEY+"_sync_pending",baseKey=STORAGE_KEY+"_sync_base",quotaKey=STORAGE_KEY+"_sync_quota_until";
+let quotaUntil=Number(localStorage.getItem(quotaKey))||0;
 const msg=s=>status.textContent=s;
 const snapshot=()=>JSON.stringify(appState);
 const original=save;
 function localBackup(){localStorage.setItem(STORAGE_KEY+"_before_cloud",snapshot());}
-function apply(data){const parsed=normalizeState(JSON.parse(data));if(!parsed)throw Error("invalid");localBackup();appState=parsed;document.getElementById("school").value=parsed.school;document.getElementById("teacher").value=parsed.teacher;document.getElementById("week").value=parsed.week;syncStudentsReference();render();original(false);last=snapshot();}
-save=function(show=true){original(show);if(active){clearTimeout(timer);remember();timer=setTimeout(push,1500);msg("تم الحفظ محليًا — جارٍ المزامنة");}};
+function apply(data){
+ const parsed=normalizeState(JSON.parse(data));if(!parsed)throw Error("invalid");
+ const selected=appState.activeClassId;if(parsed.classes.some(c=>c.id===selected))parsed.activeClassId=selected;
+ localBackup();appState=parsed;document.getElementById("school").value=parsed.school;document.getElementById("teacher").value=parsed.teacher;document.getElementById("week").value=parsed.week;syncStudentsReference();render();original(false);
+}
+function same(a,b){
+ if(a===b)return true;
+ if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+ if(Array.isArray(a))return a.length===b.length&&a.every((x,i)=>same(x,b[i]));
+ const ak=Object.keys(a),bk=Object.keys(b);return ak.length===bk.length&&ak.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&same(a[k],b[k]));
+}
+function equalBook(a,b){if(a===b)return true;try{const x=JSON.parse(a),y=JSON.parse(b);delete x.activeClassId;delete y.activeClassId;return same(x,y);}catch{return false;}}
+function dirty(){return !!last&&!equalBook(snapshot(),last);}
+function readBase(){for(const k of [pendingKey,baseKey]){try{const p=JSON.parse(localStorage.getItem(k)||"null");if(p&&typeof p.base==="string"&&p.version&&Array.isArray(JSON.parse(p.base).classes))return p;}catch{}}return null;}
+function remember(){if(last&&version)localStorage.setItem(pendingKey,JSON.stringify({base:last,version,rev}));}
+function baseline(v){last=v.data;rev=v.revision;version=v.version;localStorage.setItem(baseKey,JSON.stringify({base:last,version,rev}));}
+function clearPending(){localStorage.removeItem(pendingKey);dirtySince=0;}
+function stopTimer(){if(timer!==null)clearTimeout(timer);timer=null;}
+function blocked(){return Date.now()<quotaUntil;}
+function nextQuotaReset(now=Date.now()){
+ const day=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",year:"numeric",month:"numeric",day:"numeric"});
+ const today=day.format(now);let low=now,high=now+27*3600000;
+ while(high-low>1000){const mid=Math.floor((low+high)/2);if(day.format(mid)===today)low=mid;else high=mid;}
+ return high+5*60000;
+}
+function quotaMessage(){return "بلغت المزامنة الحد المجاني؛ البيانات محفوظة على هذا الجهاز. المحاولة التالية بعد "+new Intl.DateTimeFormat("ar-SA",{timeZone:"Asia/Riyadh",hour:"numeric",minute:"2-digit"}).format(quotaUntil)+" بتوقيت السعودية.";}
+function isQuotaError(e){return /RESOURCE_EXHAUSTED|quota.{0,50}exceed|quota limit/i.test(String(e?.message||e));}
+function pauseForQuota(){quotaUntil=nextQuotaReset();localStorage.setItem(quotaKey,String(quotaUntil));stopTimer();msg(quotaMessage());if(active)schedule();}
+function schedule(delay=BATCH){
+ if(!active)return;
+ stopTimer();const now=Date.now();const earliest=Math.max(retryAt,quotaUntil);
+ timer=setTimeout(()=>{timer=null;sync();},Math.max(0,delay,earliest-now));
+}
+save=function(show=true){
+ original(show);
+ if(!active)return;
+ if(!dirty())return;
+ remember();const now=Date.now();if(!dirtySince)dirtySince=now;
+ schedule(Math.min(BATCH,Math.max(0,dirtySince+MAX_BATCH-now)));
+ msg(blocked()?quotaMessage():"تم الحفظ محليًا — التعديلات تنتظر المزامنة التلقائية أو زر مزامنة الآن");
+};
 
-let version="",polling=false;
 async function request(method="GET",body=null,query=""){
  const u=auth.currentUser;if(!u||u.uid!==owner)throw Error("غير مصرح");
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
@@ -1007,11 +1048,6 @@ async function request(method="GET",body=null,query=""){
 function decode(d){if(!d||!d.updateTime||typeof d.fields?.data?.stringValue!=="string")throw Error("النسخة السحابية غير صالحة");return {data:d.fields.data.stringValue,revision:Number(d.fields.revision?.integerValue||0),version:d.updateTime};}
 async function write(data,revision,expected){const query=expected?"?currentDocument.updateTime="+encodeURIComponent(expected):"?currentDocument.exists=false";return decode(await request("PATCH",{fields:{data:{stringValue:data},revision:{integerValue:String(revision)}}},query));}
 
-let failures=0;
-const pendingKey=STORAGE_KEY+"_sync_pending";
-function remember(){localStorage.setItem(pendingKey,JSON.stringify({base:last,version,rev}));}
-function clearPending(){localStorage.removeItem(pendingKey);}
-function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}
 function merge(base,local,remote){
  if(same(local,base))return remote;
  if(same(remote,base)||same(local,remote))return local;
@@ -1021,23 +1057,47 @@ function merge(base,local,remote){
  throw Error("SYNC_CONFLICT");
 }
 function mergedData(base,local,remote){const b=JSON.parse(base),l=JSON.parse(local),r=JSON.parse(remote);b.activeClassId=l.activeClassId=r.activeClassId=l.activeClassId;return JSON.stringify(merge(b,l,r));}
-async function push(){
- if(!active)return;if(writing||polling){again=true;clearTimeout(timer);timer=setTimeout(push,1200);return;}
- const data=snapshot();if(data===last){clearPending();return;}const token=session;writing=true;remember();
+function editing(){return currentReportIndex!==null||document.activeElement?.matches("input,textarea");}
+async function sync(provided){
+ if(!active||writing)return;
+ if(blocked()){msg(quotaMessage());if(timer===null)schedule();return;}
+ if(Date.now()<retryAt){if(timer===null)schedule(0);return;}
+ stopTimer();writing=true;manual.disabled=true;const token=session;
  try{
- let d=await request();if(token!==session||!active)return;if(!d)throw Error("النسخة السحابية غير موجودة");
- let v=decode(d),out=data;
- if(v.version!==version){out=mergedData(last,data,v.data);}
- if(out!==v.data)v=await write(out,v.revision+1,v.version);
- if(token!==session||!active)return;
- const current=snapshot();const finalData=mergedData(data,current,v.data);
- if(finalData!==current){if(document.activeElement?.matches("input,textarea")||currentReportIndex!==null){throw Error("SYNC_CONFLICT");}apply(finalData);}
- last=v.data;rev=v.revision;version=v.version;failures=0;
- if(snapshot()===last){clearPending();msg("تمت المزامنة ✓");}else{remember();again=true;msg("تم الحفظ — جارٍ إرسال التعديلات التالية");}
- }catch(e){if(token!==session)return;remember();if(e.message==="SYNC_CONFLICT"){active=false;localBackup();start.hidden=false;msg("تعارض في التعديلات؛ درجاتك محفوظة محليًا. صدّري نسخة احتياطية قبل إعادة الربط.");}else{failures++;msg("الدرجات محفوظة محليًا — إعادة محاولة المزامنة تلقائيًا: "+e.message);clearTimeout(timer);timer=setTimeout(push,Math.min(30000,2000*failures));}}
- finally{writing=false;if(again){again=false;if(active){clearTimeout(timer);timer=setTimeout(push,1200);}}}
+  const d=provided===undefined?await request():provided;if(token!==session||!active)return;if(!d)throw Error("النسخة السحابية غير موجودة");
+  let v=decode(d);const data=snapshot();let out;
+  if(equalBook(data,last))out=v.data;
+  else if(v.version===version)out=data;
+  else out=mergedData(last,data,v.data);
+  if(!equalBook(out,data)&&editing()){remember();schedule(BATCH);msg("البيانات محفوظة محليًا — ستتم المزامنة بعد الانتهاء من التحرير");return;}
+  if(!equalBook(out,v.data))v=await write(out,v.revision+1,v.version);
+  if(token!==session||!active)return;
+  const current=snapshot(),finalData=mergedData(data,current,v.data);
+  if(!equalBook(finalData,current)){
+   if(editing()){remember();schedule(BATCH);msg("البيانات محفوظة محليًا — ستتم المزامنة بعد الانتهاء من التحرير");return;}
+   apply(finalData);
+  }
+  baseline(v);failures=0;retryAt=0;quotaUntil=0;localStorage.removeItem(quotaKey);
+  if(!dirty()){clearPending();msg("تمت المزامنة ✓");}
+  else{remember();dirtySince=Date.now();schedule();msg("تم الحفظ محليًا — توجد تعديلات جديدة تنتظر المزامنة");}
+ }catch(e){
+  if(token!==session)return;remember();
+  if(e.message==="SYNC_CONFLICT"){active=false;stopTimer();if(unsubscribe)unsubscribe();localBackup();start.hidden=false;manual.hidden=true;msg("تعارض في التعديلات؛ درجاتك محفوظة محليًا. صدّري نسخة احتياطية قبل إعادة الربط.");}
+  else if(isQuotaError(e)){pauseForQuota();}
+  else{failures++;retryAt=Date.now()+Math.min(300000,30000*2**Math.min(failures-1,4));msg("الدرجات محفوظة محليًا — تعذرت المزامنة وستتم المحاولة لاحقًا");schedule(0);}
+ }finally{writing=false;manual.disabled=false;if(active&&dirty()&&timer===null)schedule();}
 }
-function watch(){if(unsubscribe)unsubscribe();const timerId=setInterval(async()=>{if(!active||writing||polling)return;if(snapshot()!==last){push();return;}polling=true;const token=session;try{const d=await request();if(!active||token!==session||writing)return;if(!d)throw Error("النسخة السحابية غير موجودة");const v=decode(d);if(v.version===version)return;if(snapshot()!==last){again=true;return;}if(currentReportIndex!==null||document.activeElement?.matches("input,textarea"))return;apply(v.data);last=v.data;rev=v.revision;version=v.version;clearPending();msg("تم استقبال تحديث الجهاز الآخر ✓");}catch(e){if(token===session)msg("تعذر تحديث السحابة مؤقتًا؛ البيانات محفوظة محليًا");}finally{polling=false;if(again&&active){again=false;push();}}},15000);unsubscribe=()=>clearInterval(timerId);}
+function watch(){
+ if(unsubscribe)unsubscribe();
+ const timerId=setInterval(()=>{
+  if(!active||writing||document.hidden||blocked()||Date.now()<retryAt)return;
+  if(timer!==null)return;
+  if(dirty()){schedule();return;}
+  sync();
+ },POLL);
+ unsubscribe=()=>clearInterval(timerId);
+}
+manual.onclick=()=>{if(!active)return;if(blocked()){msg(quotaMessage());return;}if(writing)return;retryAt=0;stopTimer();msg("جارٍ المزامنة الآن…");sync();};
 login.addEventListener("submit",async e=>{e.preventDefault();msg("جارٍ تسجيل الدخول");try{await signInWithEmailAndPassword(auth,document.getElementById("syncEmail").value.trim(),document.getElementById("syncPassword").value);document.getElementById("syncPassword").value="";}catch(e){msg("تعذر تسجيل الدخول: "+(e.code||e.message||"خطأ غير معروف"));}});
 const resetButton=document.getElementById("syncResetPassword");
 resetButton.addEventListener("click",async()=>{
@@ -1058,8 +1118,36 @@ resetButton.addEventListener("click",async()=>{
   else msg("تعذر إرسال الرابط حاليًا. حاولي لاحقًا أو استخدمي Firebase لاستعادة كلمة المرور.");
  }finally{resetButton.disabled=false;}
 });
-logout.onclick=async()=>{clearTimeout(timer);if(active)await push();active=false;session++;if(unsubscribe)unsubscribe();await signOut(auth);};
-onAuthStateChanged(auth,async u=>{active=false;session++;if(unsubscribe)unsubscribe();login.hidden=!!u;logout.hidden=!u;start.hidden=true;if(!u){msg("المزامنة غير مفعلة — البيانات محلية");return;}if(u.uid!==owner){msg("هذا الحساب غير مصرح له");await signOut(auth);return;}start.hidden=false;msg("تم تسجيل الدخول — اضغطي ربط هذا الجهاز");});
-start.onclick=async()=>{if(auth.currentUser?.uid!==owner)return;start.disabled=true;msg("جارٍ الاتصال المباشر بالسحابة…");try{const d=await request();if(d){const v=decode(d);const pending=localStorage.getItem(pendingKey);if(pending){const p=JSON.parse(pending);last=p.base;version=p.version;rev=p.rev;active=true;start.hidden=true;watch();await push();return;}if(!confirm("تحميل النسخة السحابية على هذا الجهاز؟ سيتم حفظ نسخة محلية قبل الاستبدال.")){msg("تم إلغاء الربط");return;}apply(v.data);last=v.data;rev=v.revision;version=v.version;}else{const count=appState.classes.reduce((a,c)=>a+c.students.filter(s=>s.name.trim()).length,0);if(!count){msg("ابدئي الربط من اللابتوب الذي يحتوي على الأسماء.");return;}if(!confirm("رفع بيانات هذا الدفتر إلى السحابة؟ تأكدي من موافقة المدرسة.")){msg("تم إلغاء الربط");return;}localBackup();const data=snapshot();const v=await write(data,1,"");rev=v.revision;version=v.version;last=data;}active=true;start.hidden=true;msg("المزامنة مفعلة ✓");watch();}catch(e){msg("تعذر الربط المباشر: "+e.message);console.error("Firestore HTTPS",e);}finally{start.disabled=false;}};
+logout.onclick=async()=>{
+ if(dirty())remember();stopTimer();active=false;session++;if(unsubscribe)unsubscribe();await signOut(auth);
+};
+onAuthStateChanged(auth,async u=>{
+ active=false;session++;stopTimer();if(unsubscribe)unsubscribe();login.hidden=!!u;logout.hidden=!u;start.hidden=true;manual.hidden=true;
+ if(!u){msg("المزامنة غير مفعلة — البيانات محلية");return;}
+ if(u.uid!==owner){msg("هذا الحساب غير مصرح له");await signOut(auth);return;}
+ start.hidden=false;msg(blocked()?quotaMessage():"تم تسجيل الدخول — اضغطي ربط هذا الجهاز");
+});
+start.onclick=async()=>{
+ if(auth.currentUser?.uid!==owner||writing)return;
+ if(blocked()){msg(quotaMessage());return;}
+ start.disabled=true;msg("جارٍ الاتصال بالسحابة…");const token=session;
+ try{
+  const d=await request();if(token!==session)return;
+  const saved=readBase();
+  if(d){
+   const v=decode(d);
+   if(saved){last=saved.base;version=saved.version;rev=saved.rev;active=true;start.hidden=true;manual.hidden=false;watch();await sync(d);return;}
+   if(!equalBook(snapshot(),v.data)){if(!confirm("تحميل النسخة السحابية على هذا الجهاز؟ سيتم حفظ نسخة محلية قبل الاستبدال. صدّري نسخة احتياطية إذا كانت لديك درجات جديدة.")){msg("تم إلغاء الربط");return;}apply(v.data);}
+   baseline(v);
+  }else{
+   if(saved)throw Error("النسخة السحابية غير موجودة");
+   const count=appState.classes.reduce((a,c)=>a+c.students.filter(s=>s.name.trim()).length,0);if(!count){msg("ابدئي الربط من الجهاز الذي يحتوي على الأسماء.");return;}
+   if(!confirm("رفع بيانات هذا الدفتر إلى السحابة؟ تأكدي من موافقة المدرسة.")){msg("تم إلغاء الربط");return;}
+   localBackup();const data=snapshot(),created=await write(data,1,"");if(token!==session)return;baseline(created);
+  }
+  active=true;start.hidden=true;manual.hidden=false;clearPending();msg("المزامنة مفعلة ✓");watch();if(dirty()){remember();schedule();}
+ }catch(e){if(token!==session)return;if(isQuotaError(e))pauseForQuota();else msg("تعذر الربط: "+e.message+" — البيانات المحلية محفوظة");}
+ finally{start.disabled=false;}
+};
 </script>
 </body></html>
